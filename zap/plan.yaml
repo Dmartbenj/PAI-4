@@ -1,0 +1,89 @@
+# =============================================================================
+# PAI-4 · Parte 3 · Plan de OWASP ZAP (Automation Framework)
+#
+# Se ejecuta dentro del contenedor ghcr.io/zaproxy/zaproxy:stable, conectado a
+# la misma red docker que la app de staging (alias "juice-shop").
+# La autenticación NO está en este fichero: el workflow pasa el JWT por las
+# variables ZAP_AUTH_HEADER_VALUE / ZAP_AUTH_HEADER_SITE y ZAP añade la
+# cabecera "Authorization: Bearer <token>" a todas las peticiones a la app.
+# =============================================================================
+env:
+  contexts:
+    - name: juice-shop
+      urls:
+        - http://juice-shop:3000
+      # Solo se escanea nuestra propia aplicación
+      includePaths:
+        - "http://juice-shop:3000.*"
+      # Se excluye lo que rompería la sesión del escaneo o sólo genera ruido
+      excludePaths:
+        - ".*logout.*"
+        - ".*/rest/user/change-password.*"
+        - ".*/rest/user/reset-password.*"
+        - ".*/socket\\.io/.*"
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 10
+
+  # Juice Shop es una SPA: se "siembran" endpoints de la API REST que el
+  # spider tradicional no puede descubrir desde el HTML.
+  - type: requestor
+    requests:
+      - url: http://juice-shop:3000/
+      - url: http://juice-shop:3000/rest/products/search?q=apple
+        method: GET
+      - url: http://juice-shop:3000/rest/user/login
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+        data: '{"email":"test@juice-sh.op","password":"test"}'
+      - url: http://juice-shop:3000/rest/user/whoami
+      - url: http://juice-shop:3000/api/Products
+      - url: http://juice-shop:3000/api/Feedbacks
+      - url: http://juice-shop:3000/rest/basket/1
+
+  - type: spider
+    parameters:
+      context: juice-shop
+      maxDuration: 3
+
+  - type: spiderAjax
+    parameters:
+      context: juice-shop
+      maxDuration: 4
+      browserId: firefox-headless
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: activeScan
+    parameters:
+      context: juice-shop
+      maxRuleDurationInMins: 3
+      maxScanDurationInMins: 30
+      threadPerHost: 4
+
+  # Informes: HTML (lectura humana), JSON (quality gate) y XML (DefectDojo)
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk
+      reportFile: zap-report.html
+      reportTitle: "PAI-4 · DAST OWASP ZAP · Juice Shop (staging)"
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: zap-report.json
+  - type: report
+    parameters:
+      template: traditional-xml
+      reportDir: /zap/wrk
+      reportFile: zap-report.xml
