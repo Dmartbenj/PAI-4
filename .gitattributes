@@ -1,2 +1,5 @@
 # Handle line endings for .junie directory
 .junie/** text eol=lf
+
+# Parte 3: los scripts de shell se ejecutan en el runner Linux; siempre LF
+*.sh text eol=lf
