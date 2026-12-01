@@ -43,6 +43,7 @@ push / pull_request (cualquier rama)
 
 **`scripts/staging-setup.sh`** (bash, `set -euo pipefail`, LF forzado por `.gitattributes`):
 - **a)** Espera hasta que `/rest/admin/application-version` responda 200 (máx. 60 intentos × 3 s).
+- **(previo)** Recorta los espacios del principio y del final de la contraseña. Juice Shop los recorta al registrar pero no al hacer login (ver §8).
 - **b)** Registra el usuario de pruebas `dast@juice-sh.op` por `POST /api/Users` y reintenta si la app aún no acepta peticiones. Es el equivalente al `setup.php` de DVWA. La contraseña viene del secreto **`DAST_USER_PASSWORD`**.
 - **c)** Login por `POST /rest/user/login` y extracción del **JWT**. Juice Shop no usa token CSRF de formulario, usa un token Bearer. El token se oculta en los logs con `::add-mask::` y se guarda en `$RUNNER_TEMP`, fuera del workspace, para que nunca acabe en un artefacto.
 - **d)** Verifica la sesión con `GET /rest/user/whoami`: debe devolver el email del usuario. Es el equivalente a comprobar la redirección a `index.php`.
@@ -118,4 +119,41 @@ Descarga `zap-reports` y ejecuta `python3 scripts/zap-gate.py zap-out/zap-report
 
 ## 7. Vulnerabilidades detectadas por ZAP
 
-_Se completa con el informe real de la ejecución en `parte3`._
+Ejecución de referencia, con el gate bloqueando: [run 46771065144](https://github.com/Dmartbenj/PAI-4/actions/runs/46771065144) (rama `parte3`, commit `359e6af`).
+
+Salida del gate:
+```
+Resumen de alertas de ZAP por nivel de riesgo:
+  High             1 tipos     2 instancias
+  Medium           2 tipos    10 instancias
+  Low              3 tipos    12 instancias
+  Informational    3 tipos     9 instancias
+
+Alertas que bloquean (riesgo >= High):
+  - [High] SQL Injection  ->  http://juice-shop:3000/rest/products/search?q=%27%28
+::error::1 tipo(s) de alerta High. Se bloquea el despliegue a producción.
+```
+
+| Alerta | Riesgo | CWE | Instancias | URL (ejemplos) |
+|---|---|---|---|---|
+| **SQL Injection** | **High** | 89 | 2 | `/rest/products/search?q='(` · `/rest/user/login` (POST) |
+| Content Security Policy (CSP) Header Not Set | Medium | 693 | 5 | `/`, `/api` |
+| Cross-Domain Misconfiguration (CORS `*`) | Medium | 264 | 5 | `/`, `/api/Feedbacks`, `/rest/products/search` |
+| Application Error Disclosure | Low | 550 | 6 | `/api`, `/rest`, `/rest/basket` |
+| Private IP Disclosure | Low | 497 | 1 | `/rest/admin/application-configuration` |
+| Timestamp Disclosure - Unix | Low | 497 | 5 | `/api/Products`, `/rest/admin/application-configuration` |
+| Authentication Request Identified | Informational | — | 1 | `/rest/user/login` |
+| Modern Web Application | Informational | — | 5 | `/` |
+| User Agent Fuzzer | Informational | — | 3 | `/api/Products` |
+
+Las dos instancias de SQL Injection están en endpoints de la API que el plan "siembra" con el job `requestor`. Al ser una SPA en Angular, el spider clásico no las descubre desde el HTML. Ambas son vulnerabilidades reales de Juice Shop: la búsqueda y el login construyen la consulta SQL concatenando la entrada del usuario (`routes/search.ts`, `routes/login.ts`).
+
+## 8. Problemas encontrados durante la integración (y cómo se resolvieron)
+
+| Síntoma | Causa | Solución |
+|---|---|---|
+| GitHub rechazaba el workflow entero sin lanzar ningún job | `${{ runner.temp }}` usado en el `env:` **del job**, donde el contexto `runner` no existe | se movió `TOKEN_FILE` al `env:` de los steps; detectado con `actionlint` |
+| "Preparar staging" fallaba en 0 s | faltaba el secreto `DAST_USER_PASSWORD` | se creó el secreto en el repositorio |
+| Login con HTTP 401 aunque el registro devolvía 201 | Juice Shop hace `trim()` de la contraseña al **registrar** (`server.ts`, `POST /api/Users`) pero no al **hacer login**, y el secreto se pegó con un salto de línea final | `staging-setup.sh` recorta los espacios y saltos de línea de los extremos (y avisa); además muestra el código HTTP y la respuesta cuando algo falla |
+
+**Estado de `import-defectdojo` (parte 2):** en estas ejecuciones falla con `HTTP 530` de Cloudflare: el túnel hacia DefectDojo no estaba levantado o la URL del secreto `DEFECTDOJO_URL` había caducado. No depende de la parte 3. El `zap-report.xml` sí llega a `reports/` (step "Informes recibidos").
