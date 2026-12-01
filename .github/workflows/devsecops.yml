@@ -152,7 +152,6 @@ jobs:
     env:
       IMAGE: juice-shop:${{ github.sha }}
       DAST_USER_EMAIL: dast@juice-sh.op
-      TOKEN_FILE: ${{ runner.temp }}/zap-token.txt
     steps:
       - name: Descargar el código
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,9 +172,13 @@ jobs:
       - name: Preparar staging (esperar, usuario de pruebas, login, verificar)
         env:
           DAST_USER_PASSWORD: ${{ secrets.DAST_USER_PASSWORD }}
+          # El contexto runner solo existe a nivel de step (no en el env del job)
+          TOKEN_FILE: ${{ runner.temp }}/zap-token.txt
         run: bash scripts/staging-setup.sh
 
       - name: DAST autenticado con OWASP ZAP (Automation Framework)
+        env:
+          TOKEN_FILE: ${{ runner.temp }}/zap-token.txt
         run: |
           mkdir -p zap-out && chmod 777 zap-out   # el usuario de ZAP (uid 1000) escribe aquí
           export ZAP_AUTH_HEADER_VALUE="Bearer $(cat "$TOKEN_FILE")"
