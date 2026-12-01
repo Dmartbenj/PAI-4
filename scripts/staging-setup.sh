@@ -26,6 +26,18 @@ SLEEP_SECS="${SLEEP_SECS:-3}"
 
 log() { echo "[staging-setup] $*"; }
 
+# Juice Shop aplica trim() a la contraseña al REGISTRAR, pero no al hacer LOGIN
+# (server.ts, POST /api/Users). Si el secreto lleva espacios o un salto de línea
+# al final (típico al copiarlo y pegarlo), el login fallaría con 401. Se recorta aquí.
+_pw="$DAST_USER_PASSWORD"
+_pw="${_pw#"${_pw%%[![:space:]]*}"}"
+_pw="${_pw%"${_pw##*[![:space:]]}"}"
+if [ "$_pw" != "$DAST_USER_PASSWORD" ]; then
+  log "AVISO: el secreto DAST_USER_PASSWORD tenía espacios/saltos de línea al principio o al final; se recortan."
+fi
+DAST_USER_PASSWORD="$_pw"
+unset _pw
+
 # --- a) Esperar a que la aplicación responda ---------------------------------
 log "a) Esperando a que ${BASE_URL} responda (máx. ${MAX_TRIES} intentos)..."
 for i in $(seq 1 "$MAX_TRIES"); do
