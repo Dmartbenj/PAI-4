@@ -71,11 +71,20 @@ rm -f register.out
 # --- c) Login y extracción del JWT --------------------------------------------
 log "c) Haciendo login por la API REST..."
 login_body=$(jq -n --arg e "$DAST_USER_EMAIL" --arg p "$DAST_USER_PASSWORD" '{email:$e, password:$p}')
-login_json=$(curl -s -X POST "${BASE_URL}/rest/user/login" \
-  -H 'Content-Type: application/json' -d "$login_body")
-token=$(echo "$login_json" | jq -r '.authentication.token // empty')
+token=""
+for i in $(seq 1 5); do
+  code=$(curl -s -o login.out -w '%{http_code}' -X POST "${BASE_URL}/rest/user/login" \
+    -H 'Content-Type: application/json' -d "$login_body" || true)
+  # jq no debe tumbar el script si la respuesta no es JSON (p. ej. texto en un 401)
+  token=$(jq -r '.authentication.token // empty' login.out 2>/dev/null || true)
+  if [ "$code" = "200" ] && [ -n "$token" ]; then break; fi
+  log "   Login fallido (HTTP ${code}): $(head -c 300 login.out 2>/dev/null)"
+  token=""
+  sleep "$SLEEP_SECS"
+done
+rm -f login.out
 if [ -z "$token" ]; then
-  log "ERROR: el login no devolvió token."
+  log "ERROR: el login no devolvió token tras 5 intentos."
   exit 1
 fi
 # Ocultar el token en los logs de GitHub Actions
@@ -84,12 +93,14 @@ log "   Token JWT obtenido (${#token} caracteres)."
 
 # --- d) Verificar que la sesión funciona --------------------------------------
 log "d) Verificando la sesión con /rest/user/whoami..."
-whoami_email=$(curl -s "${BASE_URL}/rest/user/whoami" \
-  -H "Authorization: Bearer ${token}" -H "Cookie: token=${token}" | jq -r '.user.email // empty')
+code=$(curl -s -o whoami.out -w '%{http_code}' "${BASE_URL}/rest/user/whoami" \
+  -H "Authorization: Bearer ${token}" -H "Cookie: token=${token}" || true)
+whoami_email=$(jq -r '.user.email // empty' whoami.out 2>/dev/null || true)
 if [ "$whoami_email" != "$DAST_USER_EMAIL" ]; then
-  log "ERROR: el token no es válido (whoami devolvió '${whoami_email}')."
+  log "ERROR: el token no es válido (HTTP ${code}): $(head -c 300 whoami.out 2>/dev/null)"
   exit 1
 fi
+rm -f whoami.out
 log "   Sesión válida como ${whoami_email}."
 
 printf '%s' "$token" > "$TOKEN_FILE"
