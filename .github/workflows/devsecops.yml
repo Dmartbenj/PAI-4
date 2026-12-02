@@ -247,15 +247,20 @@ jobs:
       - name: Descargar el código (script de importación)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Solo los informes (semgrep-report, trivy-report, zap-reports): el patrón
+      # deja fuera el artefacto de la imagen Docker (~119 MB), que aquí no hace falta
       - name: Descargar los informes de todas las herramientas
-        uses: actions/download-artifact@v4   # fijar al SHA del commit, como el resto
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: '*-report*'
           path: reports
           merge-multiple: true
 
       - name: Informes recibidos
         run: ls -la reports || true
 
+      # Cada informe se envía por separado: si uno falla, los demás se importan
+      # igualmente y el job se marca como fallido al final
       - name: Enviar informes a DefectDojo (API v2 /reimport-scan/)
         env:
           DD_URL: ${{ secrets.DEFECTDOJO_URL }}
@@ -264,10 +269,14 @@ jobs:
           DD_ENGAGEMENT: CI/CD Pipeline
         run: |
           chmod +x scripts/defectdojo_import.sh
-          scripts/defectdojo_import.sh "Semgrep JSON Report" reports/semgrep-report.json "SAST Semgrep"
-          scripts/defectdojo_import.sh "Trivy Scan"          reports/trivy-report.json   "SCA Trivy"
-          # DAST (parte 3): ajustar scan_type y nombre del fichero cuando esté hecho
-          scripts/defectdojo_import.sh "ZAP Scan"            reports/zap-report.xml      "DAST ZAP"
+          FALLOS=0
+          scripts/defectdojo_import.sh "Semgrep JSON Report" reports/semgrep-report.json "SAST Semgrep" || FALLOS=$((FALLOS+1))
+          scripts/defectdojo_import.sh "Trivy Scan"          reports/trivy-report.json   "SCA Trivy"    || FALLOS=$((FALLOS+1))
+          scripts/defectdojo_import.sh "ZAP Scan"            reports/zap-report.xml      "DAST ZAP"     || FALLOS=$((FALLOS+1))
+          if [ "$FALLOS" -gt 0 ]; then
+            echo "::error::$FALLOS informe(s) no se pudieron importar en DefectDojo"
+            exit 1
+          fi
 
   # Producción: solo push a main y solo si pasan los gates
   deploy-produccion:
