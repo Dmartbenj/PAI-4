@@ -1,9 +1,11 @@
 name: DevSecOps Pipeline
 
-# Disparadores: cada push y cada pull request (cualquier rama), y lanzamiento manual
+# Disparadores: cada push y cada pull request a main, y lanzamiento manual
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 # Permisos mínimos del token para todos los jobs
